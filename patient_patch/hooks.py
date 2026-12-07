@@ -18,6 +18,9 @@ doc_events = {
         "on_update_after_submit": "patient_patch.patient_patch.prescription_invoice.on_update_after_submit_patient_encounter",
         "on_cancel": "patient_patch.patient_patch.prescription_invoice.on_cancel_patient_encounter",
     },
+    "Lab Test": {
+        "before_insert": "patient_patch.patient_patch.lab_test_comment.before_insert_lab_test",
+    },
     "Sales Invoice": {
         "before_validate": "patient_patch.patient_patch.prescription_invoice.before_validate_sales_invoice",
         "before_submit": "patient_patch.patient_patch.prescription_invoice.before_submit_sales_invoice",
