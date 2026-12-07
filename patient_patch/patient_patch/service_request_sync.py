@@ -18,8 +18,23 @@ import frappe
 from frappe import _
 from frappe.utils import cint
 
-ROW_TABLES = ("lab_test_prescription", "custom_imaging_order")
 IMAGING_TABLE = "custom_imaging_order"
+
+# table -> how its rows map to a Service Request
+TABLES = {
+    "lab_test_prescription": {
+        "code": "lab_test_code", "comment": "lab_test_comment", "template_dt": "Lab Test Template",
+        "child_dt": "Lab Prescription", "result_dt": "Lab Test",
+    },
+    IMAGING_TABLE: {
+        "code": "lab_test_code", "comment": "lab_test_comment", "template_dt": "Lab Test Template",
+        "child_dt": "Lab Prescription", "result_dt": "Lab Test",
+    },
+    "procedure_prescription": {
+        "code": "procedure", "comment": "comments", "template_dt": "Clinical Procedure Template",
+        "child_dt": "Procedure Prescription", "result_dt": "Clinical Procedure",
+    },
+}
 
 
 # ---------------------------------------------------------------- helpers
@@ -38,25 +53,30 @@ def imaging_handled_by_server_script():
     )
 
 
-def get_rows(doc):
-    tables = list(ROW_TABLES)
-    if not doc.meta.has_field(IMAGING_TABLE) or imaging_handled_by_server_script():
+def active_tables(doc):
+    tables = [t for t in TABLES if doc.meta.has_field(t)]
+    if IMAGING_TABLE in tables and imaging_handled_by_server_script():
         tables.remove(IMAGING_TABLE)
+    return tables
+
+
+def get_rows(doc, tables):
     rows = []
     for t in tables:
+        cfg = TABLES[t]
         for row in doc.get(t) or []:
-            if row.get("lab_test_code") and not row.get("observation_template"):
-                rows.append(row)
+            if row.get(cfg["code"]) and not row.get("observation_template"):
+                rows.append((row, cfg))
     return rows
 
 
-def find_unlinked_sr(doc, template, used):
-    """SR made by the old imaging server script: no order_group, same patient/template/date."""
+def find_unlinked_sr(doc, cfg, template, used):
+    """SR made outside the encounter flow (old imaging server script): no order_group, same patient/template/date."""
     for sr in frappe.get_all(
         "Service Request",
         filters={
             "patient": doc.patient,
-            "template_dt": "Lab Test Template",
+            "template_dt": cfg["template_dt"],
             "template_dn": template,
             "order_date": doc.encounter_date,
             "docstatus": 1,
@@ -65,14 +85,14 @@ def find_unlinked_sr(doc, template, used):
         pluck="name",
         order_by="creation asc",
     ):
-        if sr in used or frappe.db.exists("Lab Prescription", {"service_request": sr}):
+        if sr in used or frappe.db.exists(cfg["child_dt"], {"service_request": sr}):
             continue
         return sr
     return None
 
 
-def create_sr(doc, row):
-    template = frappe.get_doc("Lab Test Template", row.lab_test_code)
+def create_sr(doc, row, cfg):
+    template = frappe.get_doc(cfg["template_dt"], row.get(cfg["code"]))
     order = doc.get_order_details(template, row)
     order.insert(ignore_permissions=True, ignore_mandatory=True)
     order.submit()
@@ -84,52 +104,55 @@ def sync_encounter_service_requests(doc, method=None):
     if doc.doctype != "Patient Encounter" or doc.docstatus != 1:
         return
 
-    rows = get_rows(doc)
+    tables = active_tables(doc)
     used, created, cancelled, kept_invoiced = set(), [], [], []
 
     # 1. every row must point to a live SR of the same template
-    for row in rows:
+    for row, cfg in get_rows(doc, tables):
+        code = row.get(cfg["code"])
+        comment = row.get(cfg["comment"]) or None
         sr_name = row.get("service_request")
         if sr_name:
             sr = frappe.db.get_value(
                 "Service Request", sr_name, ["docstatus", "template_dn", "comment"], as_dict=True
             )
-            if sr and sr.docstatus == 1 and sr.template_dn == row.lab_test_code:
+            if sr and sr.docstatus == 1 and sr.template_dn == code:
                 used.add(sr_name)
-                comment = row.get("lab_test_comment") or None
                 if (sr.comment or None) != comment:
                     frappe.db.set_value("Service Request", sr_name, "comment", comment, update_modified=False)
-                    sync_lab_test_comment(sr_name, comment)
+                    if cfg["result_dt"] == "Lab Test":
+                        sync_lab_test_comment(sr_name, comment)
                 continue
 
-        sr_name = find_unlinked_sr(doc, row.lab_test_code, used)
+        sr_name = find_unlinked_sr(doc, cfg, code, used)
         if sr_name:
             frappe.db.set_value(
                 "Service Request",
                 sr_name,
-                {"order_group": doc.name, "source_doc": "Patient Encounter", "comment": row.get("lab_test_comment")},
+                {"order_group": doc.name, "source_doc": "Patient Encounter", "comment": comment},
                 update_modified=False,
             )
         else:
-            sr_name = create_sr(doc, row)
+            sr_name = create_sr(doc, row, cfg)
             created.append(sr_name)
         row.db_set("service_request", sr_name, update_modified=False)
         used.add(sr_name)
 
     # 2. SRs of this encounter that no longer have a row = removed by the doctor
-    tables_checked = {r.parentfield for r in rows} | {"lab_test_prescription"}
+    template_dts = {TABLES[t]["template_dt"] for t in tables}
     for sr in frappe.get_all(
         "Service Request",
-        filters={"order_group": doc.name, "template_dt": "Lab Test Template", "docstatus": 1},
-        fields=["name", "billing_status", "template_dn"],
+        filters={"order_group": doc.name, "template_dt": ["in", list(template_dts)], "docstatus": 1},
+        fields=["name", "billing_status", "template_dt", "template_dn"],
     ):
         if sr.name in used:
             continue
         # imaging SRs are only ours to cancel when we manage imaging rows
-        if IMAGING_TABLE not in tables_checked and is_imaging_template(sr.template_dn):
+        if sr.template_dt == "Lab Test Template" and IMAGING_TABLE not in tables and is_imaging_template(sr.template_dn):
             continue
+        result_dt = "Clinical Procedure" if sr.template_dt == "Clinical Procedure Template" else "Lab Test"
         if sr.billing_status == "Pending" and not frappe.db.exists(
-            "Lab Test", {"service_request": sr.name, "docstatus": ["<", 2]}
+            result_dt, {"service_request": sr.name, "docstatus": ["<", 2]}
         ):
             remove_sr_from_draft_invoices(sr.name)
             sr_doc = frappe.get_doc("Service Request", sr.name)
@@ -146,7 +169,7 @@ def sync_encounter_service_requests(doc, method=None):
     if cancelled:
         frappe.msgprint(_("Cancelled removed orders: {0}").format(", ".join(cancelled)), alert=True)
     if kept_invoiced:
-        msg = _("Removed orders already invoiced / in progress, not cancelled: {0}. Review the invoice (credit note) and lab tests.").format(
+        msg = _("Removed orders already invoiced / in progress, not cancelled: {0}. Review the invoice (credit note) and lab tests / procedures.").format(
             ", ".join(kept_invoiced)
         )
         frappe.msgprint(msg, indicator="orange")
@@ -255,7 +278,7 @@ def link_existing_imaging_requests(dry_run=1):
         for row in doc.get(IMAGING_TABLE) or []:
             if row.service_request or not row.lab_test_code:
                 continue
-            sr = find_unlinked_sr(doc, row.lab_test_code, used)
+            sr = find_unlinked_sr(doc, TABLES[IMAGING_TABLE], row.lab_test_code, used)
             if not sr:
                 continue
             used.add(sr)
