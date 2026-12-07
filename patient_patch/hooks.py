@@ -15,7 +15,10 @@ doctype_js = {
 doc_events = {
     "Patient Encounter": {
         "on_submit": "patient_patch.patient_patch.prescription_invoice.on_submit_patient_encounter",
-        "on_update_after_submit": "patient_patch.patient_patch.prescription_invoice.on_update_after_submit_patient_encounter",
+        "on_update_after_submit": [
+            "patient_patch.patient_patch.prescription_invoice.on_update_after_submit_patient_encounter",
+            "patient_patch.patient_patch.service_request_sync.sync_encounter_service_requests",
+        ],
         "on_cancel": "patient_patch.patient_patch.prescription_invoice.on_cancel_patient_encounter",
     },
     "Lab Test": {
@@ -23,6 +26,7 @@ doc_events = {
     },
     "Sales Invoice": {
         "before_validate": "patient_patch.patient_patch.prescription_invoice.before_validate_sales_invoice",
+        "validate": "patient_patch.patient_patch.service_request_sync.validate_sales_invoice_service_requests",
         "before_submit": "patient_patch.patient_patch.prescription_invoice.before_submit_sales_invoice",
         "on_submit": "patient_patch.patient_patch.prescription_invoice.on_submit_sales_invoice",
     },

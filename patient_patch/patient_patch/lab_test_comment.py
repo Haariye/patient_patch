@@ -8,10 +8,12 @@ def get_prescription_comment(service_request, template):
         return None
 
     sr = frappe.db.get_value(
-        "Service Request", service_request, ["order_group", "patient", "order_date"], as_dict=True
+        "Service Request", service_request, ["order_group", "patient", "order_date", "comment"], as_dict=True
     )
     if not sr:
         return None
+    if sr.comment:
+        return sr.comment
 
     encounters = [sr.order_group] if sr.order_group else []
     if not encounters and sr.patient and sr.order_date:
