@@ -317,6 +317,8 @@
 	let pending = false;
 	const observer = new MutationObserver(() => {
 		if (pending || !settings || !settings.enabled) return;
+		const rt = (frappe.get_route && frappe.get_route()) || [];
+		if (!["posapp", "pos"].includes(rt[0])) return;
 		pending = true;
 		requestAnimationFrame(() => {
 			pending = false;

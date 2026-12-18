@@ -5,15 +5,13 @@ app_description = "Patient Patch"
 app_email = "info.dagaar@gmail.com"
 app_license = "mit"
 
-app_include_js = ["/assets/patient_patch/js/patient_quickentry_patch.js"]
+app_include_js = [
+    "/assets/patient_patch/js/patient_quickentry_patch.js",
+    "/assets/patient_patch/js/pos_prescription.js",
+]
 
 jinja = {
     "methods": ["patient_patch.patient_patch.pos_prescription.pp_rx_barcode"],
-}
-
-page_js = {
-    "posapp": "public/js/pos_prescription.js",
-    "pos": "public/js/pos_prescription.js",
 }
 
 doctype_js = {
