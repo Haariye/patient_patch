@@ -114,6 +114,8 @@ def on_submit_sales_invoice(doc, method=None):
 def sync_prescription_invoice(encounter_doc):
     if encounter_doc.doctype != "Patient Encounter":
         return
+    if cint(frappe.db.get_single_value("Healthcare Settings", "custom_disable_prescription_draft_invoice") or 0):
+        return
 
     prescription_rows = build_prescription_rows(encounter_doc)
     if not prescription_rows:

@@ -7,6 +7,15 @@ app_license = "mit"
 
 app_include_js = ["/assets/patient_patch/js/patient_quickentry_patch.js"]
 
+jinja = {
+    "methods": ["patient_patch.patient_patch.pos_prescription.pp_rx_qr"],
+}
+
+page_js = {
+    "posapp": "public/js/pos_prescription.js",
+    "pos": "public/js/pos_prescription.js",
+}
+
 doctype_js = {
     "Patient Appointment": ["public/js/patient_appointment_ui.js", "public/js/visit_detail.js"],
     "Patient Encounter": "public/js/patient_encounter_ui.js",
@@ -14,10 +23,15 @@ doctype_js = {
 
 doc_events = {
     "Patient Encounter": {
-        "on_submit": "patient_patch.patient_patch.prescription_invoice.on_submit_patient_encounter",
+        "validate": "patient_patch.patient_patch.pos_prescription.set_encounter_branch",
+        "on_submit": [
+            "patient_patch.patient_patch.prescription_invoice.on_submit_patient_encounter",
+            "patient_patch.patient_patch.pos_prescription.refresh_status_on_encounter",
+        ],
         "on_update_after_submit": [
             "patient_patch.patient_patch.prescription_invoice.on_update_after_submit_patient_encounter",
             "patient_patch.patient_patch.service_request_sync.sync_encounter_service_requests",
+            "patient_patch.patient_patch.pos_prescription.refresh_status_on_encounter",
         ],
         "on_cancel": "patient_patch.patient_patch.prescription_invoice.on_cancel_patient_encounter",
     },
@@ -25,10 +39,17 @@ doc_events = {
         "before_insert": "patient_patch.patient_patch.lab_test_comment.before_insert_lab_test",
     },
     "Sales Invoice": {
-        "before_validate": "patient_patch.patient_patch.prescription_invoice.before_validate_sales_invoice",
+        "before_validate": [
+            "patient_patch.patient_patch.prescription_invoice.before_validate_sales_invoice",
+            "patient_patch.patient_patch.pos_prescription.link_invoice_to_encounter",
+        ],
         "validate": "patient_patch.patient_patch.service_request_sync.validate_sales_invoice_service_requests",
         "before_submit": "patient_patch.patient_patch.prescription_invoice.before_submit_sales_invoice",
-        "on_submit": "patient_patch.patient_patch.prescription_invoice.on_submit_sales_invoice",
+        "on_submit": [
+            "patient_patch.patient_patch.prescription_invoice.on_submit_sales_invoice",
+            "patient_patch.patient_patch.pos_prescription.on_submit_sales_invoice",
+        ],
+        "on_cancel": "patient_patch.patient_patch.pos_prescription.on_cancel_sales_invoice",
     },
 }
 
