@@ -217,4 +217,12 @@ def execute():
     for cfg in FIELD_CONFIGS:
         _upsert_custom_field(cfg)
 
+    # doctor can add / remove procedures on a submitted encounter (like lab tests)
+    from frappe.custom.doctype.property_setter.property_setter import make_property_setter
+    if frappe.db.exists("DocType", "Patient Encounter") and frappe.get_meta("Patient Encounter").has_field("procedure_prescription"):
+        make_property_setter(
+            "Patient Encounter", "procedure_prescription", "allow_on_submit", 1, "Check",
+            validate_fields_for_doctype=False,
+        )
+
     frappe.db.commit()
