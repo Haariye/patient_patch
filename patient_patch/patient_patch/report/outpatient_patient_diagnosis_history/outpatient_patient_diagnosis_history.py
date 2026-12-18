@@ -61,22 +61,65 @@ ENCOUNTER_REMARKS_CANDIDATES = ["custom_chief_complaint", "symptoms", "physical_
 
 
 def _resolve_schema() -> Dict[str, Optional[str]]:
-    """Look up which optional fields actually exist on this site."""
+    """Look up which optional fields actually exist on this site.
+
+    Some sites have a field declared in DocType meta but the underlying
+    database column was never actually created (interrupted migration,
+    manual schema edit, partial uninstall). Trusting `meta.has_field()`
+    alone produces queries like `SELECT pe.symptoms FROM ...` that crash
+    with "Unknown column 'pe.symptoms'". So we additionally verify the
+    real column exists via `frappe.db.has_column(table, field)`.
+    """
 
     patient_meta = frappe.get_meta("Patient")
     encounter_meta = frappe.get_meta("Patient Encounter")
 
-    def first_existing(meta, candidates):
+    def _col_exists(table: str, field: str) -> bool:
+        try:
+            if hasattr(frappe.db, "has_column"):
+                return bool(frappe.db.has_column(table, field))
+        except Exception:
+            pass
+        # Fallback: introspect information_schema directly.
+        try:
+            row = frappe.db.sql(
+                """
+                SELECT 1
+                FROM information_schema.columns
+                WHERE table_schema = DATABASE()
+                  AND table_name = %s
+                  AND column_name = %s
+                LIMIT 1
+                """,
+                (f"tab{table}", field),
+            )
+            return bool(row)
+        except Exception:
+            return False
+
+    def first_existing(meta, candidates, table: Optional[str] = None):
         for fn in candidates:
-            if meta.has_field(fn):
-                return fn
+            if not meta.has_field(fn):
+                continue
+            if table and not _col_exists(table, fn):
+                # Meta says it exists, DB says it doesn't — skip it.
+                continue
+            return fn
         return None
 
     schema = {
-        "patient_city": first_existing(patient_meta, PATIENT_CITY_CANDIDATES),
-        "encounter_type": first_existing(encounter_meta, ENCOUNTER_TYPE_CANDIDATES),
-        "encounter_department": first_existing(encounter_meta, ENCOUNTER_DEPARTMENT_CANDIDATES),
-        "encounter_remarks": first_existing(encounter_meta, ENCOUNTER_REMARKS_CANDIDATES),
+        "patient_city": first_existing(
+            patient_meta, PATIENT_CITY_CANDIDATES, "Patient"
+        ),
+        "encounter_type": first_existing(
+            encounter_meta, ENCOUNTER_TYPE_CANDIDATES, "Patient Encounter"
+        ),
+        "encounter_department": first_existing(
+            encounter_meta, ENCOUNTER_DEPARTMENT_CANDIDATES, "Patient Encounter"
+        ),
+        "encounter_remarks": first_existing(
+            encounter_meta, ENCOUNTER_REMARKS_CANDIDATES, "Patient Encounter"
+        ),
         "has_diagnosis_child_table": frappe.db.exists("DocType", "Patient Encounter Diagnosis") and True,
     }
     return schema
@@ -290,10 +333,32 @@ def get_data(filters: Dict[str, Any], schema: Dict[str, Optional[str]]) -> List[
             "  AND ped.parenttype = 'Patient Encounter'"
         )
         diagnosis_label_expr = "ped.diagnosis"
+        # Same defensive check as _resolve_schema: meta + actual DB column.
         ped_meta = frappe.get_meta("Patient Encounter Diagnosis")
-        if ped_meta.has_field("medical_code"):
+
+        def _ped_col(field):
+            try:
+                if hasattr(frappe.db, "has_column"):
+                    return bool(frappe.db.has_column("Patient Encounter Diagnosis", field))
+            except Exception:
+                pass
+            try:
+                row = frappe.db.sql(
+                    """
+                    SELECT 1 FROM information_schema.columns
+                    WHERE table_schema = DATABASE()
+                      AND table_name = 'tabPatient Encounter Diagnosis'
+                      AND column_name = %s LIMIT 1
+                    """,
+                    (field,),
+                )
+                return bool(row)
+            except Exception:
+                return False
+
+        if ped_meta.has_field("medical_code") and _ped_col("medical_code"):
             diagnosis_code_expr = "ped.medical_code"
-        elif ped_meta.has_field("code"):
+        elif ped_meta.has_field("code") and _ped_col("code"):
             diagnosis_code_expr = "ped.code"
         else:
             diagnosis_code_expr = "''"
