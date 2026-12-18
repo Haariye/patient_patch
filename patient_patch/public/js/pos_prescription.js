@@ -253,12 +253,27 @@
 		const missing = rx.missing_items.length
 			? `<div class="text-danger" style="margin-top:6px">${__("Not found as items")}: ${rx.missing_items.map(frappe.utils.escape_html).join(", ")}</div>`
 			: "";
-		frappe.confirm(
-			`<b>${frappe.utils.escape_html(rx.patient_name)}</b> — ${frappe.utils.escape_html(rx.practitioner_name || "")}
+		const confirmDlg = new frappe.ui.Dialog({
+			title: __("Load prescription"),
+			size: "large",
+			fields: [{ fieldtype: "HTML", fieldname: "body" }],
+			primary_action_label: __("Load to cart"),
+			primary_action: () => {
+				// close pop-ups one after the other, then fill the cart
+				confirmDlg.hide();
+				if (dialog) dialog.hide();
+				setTimeout(() => loadIntoCart(rx), 350);
+			},
+			secondary_action_label: __("Back"),
+			secondary_action: () => confirmDlg.hide(),
+		});
+		confirmDlg.fields_dict.body.$wrapper.html(
+			`<div class="pp-rx"><b>${frappe.utils.escape_html(rx.patient_name)}</b> — ${frappe.utils.escape_html(rx.practitioner_name || "")}
 			 <span class="text-muted">(${rx.encounter})</span>
-			 <table class="table table-sm" style="margin-top:8px"><thead><tr><th>${__("Medicine")}</th><th>${__("Dosage")}</th><th style="text-align:right">${__("Qty")}</th></tr></thead><tbody>${lines}</tbody></table>${missing}`,
-			() => loadIntoCart(rx),
+			 <table class="table table-sm" style="margin-top:8px"><thead><tr><th>${__("Medicine")}</th><th>${__("Dosage")}</th><th style="text-align:right">${__("Qty")}</th></tr></thead><tbody>${lines}</tbody></table>${missing}</div>`,
 		);
+		confirmDlg.get_primary_btn().css({ background: PURPLE, borderColor: PURPLE });
+		confirmDlg.show();
 	}
 
 	async function loadIntoCart(rx) {
@@ -280,7 +295,6 @@
 				failed.push(i.item_name);
 			}
 		}
-		if (dialog) dialog.hide();
 		if (failed.length) {
 			frappe.msgprint({
 				title: __("Some medicines were not added"),
