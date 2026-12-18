@@ -23,13 +23,17 @@
 	// ---------- button ----------
 	function injectButton() {
 		if (!settings || !settings.enabled) return;
-		const wrapper = document.querySelector(".customer-input-wrapper");
-		if (!wrapper || wrapper.querySelector(".pp-rx-btn")) return;
-		wrapper.style.display = "flex";
-		wrapper.style.alignItems = "center";
-		wrapper.style.gap = "6px";
-		const shell = wrapper.querySelector(".customer-field-shell");
-		if (shell) shell.style.flex = "1 1 auto";
+		const shell = document.querySelector(".customer-input-wrapper .customer-field-shell");
+		if (!shell || shell.querySelector(".pp-rx-btn")) return;
+		// same line as the customer field, on its right
+		shell.style.display = "flex";
+		shell.style.alignItems = "center";
+		shell.style.gap = "6px";
+		const field = shell.querySelector(".customer-autocomplete");
+		if (field) {
+			field.style.flex = "1 1 auto";
+			field.style.minWidth = "0";
+		}
 		const btn = document.createElement("button");
 		btn.type = "button";
 		btn.className = "pp-rx-btn";
@@ -48,7 +52,8 @@
 			flex: "0 0 auto",
 		});
 		btn.addEventListener("click", openDialog);
-		wrapper.appendChild(btn);
+		if (field && field.nextSibling) shell.insertBefore(btn, field.nextSibling);
+		else shell.appendChild(btn);
 	}
 
 	// ---------- dialog ----------
@@ -71,140 +76,150 @@
 		}
 	}
 
+	const CSS = `
+	.pp-rx{font-size:13px}
+	.pp-rx-tabs{display:inline-flex;background:#f3e5f5;border-radius:8px;padding:3px;margin-bottom:10px}
+	.pp-rx-tabs button{border:none;background:transparent;color:${PURPLE};font-weight:600;padding:5px 14px;border-radius:6px;font-size:13px}
+	.pp-rx-tabs button.active{background:${PURPLE};color:#fff}
+	.pp-rx-bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
+	.pp-rx-search{flex:1 1 220px;position:relative}
+	.pp-rx-search input{width:100%;height:34px;border:1px solid #d9d9e3;border-radius:8px;padding:0 10px 0 32px;font-size:13px;background:#fafafe}
+	.pp-rx-search input:focus{outline:none;border-color:${PURPLE};box-shadow:0 0 0 2px #e1bee7}
+	.pp-rx-search span{position:absolute;left:10px;top:7px;color:#9e9e9e}
+	.pp-rx-bar select,.pp-rx-bar input[type=date]{height:34px;border:1px solid #d9d9e3;border-radius:8px;padding:0 8px;font-size:13px;background:#fff}
+	.pp-rx-bar label{display:flex;align-items:center;gap:4px;margin:0;color:#555;font-size:12px;white-space:nowrap}
+	.pp-rx-list{max-height:52vh;overflow:auto;display:flex;flex-direction:column;gap:6px}
+	.pp-rx-card{display:flex;align-items:center;gap:10px;border:1px solid #eee;border-radius:8px;padding:8px 10px;cursor:pointer;transition:background .15s}
+	.pp-rx-card:hover{background:#faf5fc;border-color:#e1bee7}
+	.pp-rx-card .who{flex:1;min-width:0}
+	.pp-rx-card .who b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+	.pp-rx-card .who small{color:#888}
+	.pp-rx-card .meta{color:#666;font-size:12px;text-align:right;white-space:nowrap}
+	.pp-rx-card .open{background:${PURPLE};color:#fff;border:none;border-radius:6px;padding:4px 12px;font-weight:600;font-size:12px}
+	.pp-rx-empty{color:#999;text-align:center;padding:24px 0}
+	`;
+
 	function openDialog() {
 		if (!dialog) buildDialog();
 		dialog.show();
-		setTimeout(() => dialog.fields_dict.scan.$input && dialog.fields_dict.scan.$input.focus(), 200);
+		setTimeout(() => $search().focus(), 200);
 		refreshList();
 	}
 
-	function buildDialog() {
-		dialog = new frappe.ui.Dialog({
-			title: __("Prescriptions") + (settings.branch ? ` — ${settings.branch}` : ""),
-			size: "extra-large",
-			fields: [
-				{ fieldtype: "HTML", fieldname: "tabs" },
-				{
-					fieldtype: "Data",
-					fieldname: "scan",
-					label: __("Scan Barcode / Search (patient, ID)"),
-					description: __("Scan the prescription paper, or type a name and press Enter"),
-				},
-				{ fieldtype: "Column Break" },
-				{
-					fieldtype: "Select",
-					fieldname: "period",
-					label: __("Period"),
-					options: ["Today", "Yesterday", "Last 3 Days", "This Week", "This Month", "Last 30 Days", "Custom"].join("\n"),
-					default: "Today",
-					onchange: () => {
-						const custom = dialog.get_value("period") === "Custom";
-						dialog.set_df_property("from_date", "hidden", !custom);
-						dialog.set_df_property("to_date", "hidden", !custom);
-						refreshList();
-					},
-				},
-				{ fieldtype: "Column Break" },
-				{ fieldtype: "Date", fieldname: "from_date", label: __("From"), hidden: 1, onchange: refreshList },
-				{ fieldtype: "Date", fieldname: "to_date", label: __("To"), hidden: 1, onchange: refreshList },
-				{ fieldtype: "Check", fieldname: "show_dispensed", label: __("Show dispensed"), onchange: refreshList },
-				{ fieldtype: "Section Break" },
-				{ fieldtype: "HTML", fieldname: "list" },
-			],
-		});
+	const $root = () => dialog.fields_dict.body.$wrapper;
+	const $search = () => $root().find(".pp-rx-search input");
 
-		const tabsHtml = `
-			<div class="pp-rx-tabs" style="display:flex;gap:8px;margin-bottom:6px">
-				<button type="button" data-tab="prescription" class="btn btn-sm">${__("Prescription")}</button>
-				<button type="button" data-tab="inpatient" class="btn btn-sm">${__("Inpatient Order")}</button>
-			</div>`;
-		dialog.fields_dict.tabs.$wrapper.html(tabsHtml);
-		dialog.fields_dict.tabs.$wrapper.on("click", "button[data-tab]", (e) => {
+	function buildDialog() {
+		if (!document.getElementById("pp-rx-css")) {
+			const st = document.createElement("style");
+			st.id = "pp-rx-css";
+			st.textContent = CSS;
+			document.head.appendChild(st);
+		}
+		dialog = new frappe.ui.Dialog({
+			title: __("Prescriptions") + (settings.branch ? ` · ${settings.branch}` : ""),
+			size: "large",
+			fields: [{ fieldtype: "HTML", fieldname: "body" }],
+		});
+		const periods = ["Today", "Yesterday", "Last 3 Days", "This Week", "This Month", "Last 30 Days", "Custom"];
+		$root().html(`
+			<div class="pp-rx">
+				<div class="pp-rx-tabs">
+					<button type="button" data-tab="prescription">${__("Prescription")}</button>
+					<button type="button" data-tab="inpatient">${__("Inpatient Order")}</button>
+				</div>
+				<div class="pp-rx-bar">
+					<div class="pp-rx-search"><span>&#9783;</span>
+						<input type="text" placeholder="${__("Scan barcode or search patient / ID")}"></div>
+					<select class="pp-rx-period">${periods.map((p) => `<option value="${p}">${__(p)}</option>`).join("")}</select>
+					<input type="date" class="pp-rx-from" style="display:none">
+					<input type="date" class="pp-rx-to" style="display:none">
+					<label><input type="checkbox" class="pp-rx-disp"> ${__("Dispensed")}</label>
+				</div>
+				<div class="pp-rx-list"></div>
+			</div>`);
+
+		const r = $root();
+		r.on("click", "button[data-tab]", (e) => {
 			tab = e.currentTarget.getAttribute("data-tab");
 			paintTabs();
 			refreshList();
 		});
-		paintTabs();
-
-		dialog.fields_dict.scan.$input.on("keydown", (e) => {
+		r.on("change", ".pp-rx-period", () => {
+			const custom = r.find(".pp-rx-period").val() === "Custom";
+			r.find(".pp-rx-from,.pp-rx-to").toggle(custom);
+			refreshList();
+		});
+		r.on("change", ".pp-rx-from,.pp-rx-to,.pp-rx-disp", refreshList);
+		r.on("keydown", ".pp-rx-search input", (e) => {
 			if (e.key !== "Enter") return;
 			e.preventDefault();
-			const v = (dialog.get_value("scan") || "").trim();
-			if (!v) return refreshList();
-			if (tab === "prescription" && /^[A-Z]+-ENC-/i.test(v)) {
+			const v = ($search().val() || "").trim();
+			if (v && tab === "prescription" && /^[A-Z]+-ENC-/i.test(v)) {
+				$search().val("");
 				openPrescription(v);
-				dialog.set_value("scan", "");
 			} else {
 				refreshList();
 			}
 		});
-
-		dialog.fields_dict.list.$wrapper.on("click", "[data-open]", (e) => {
-			openPrescription(e.currentTarget.getAttribute("data-open"));
-		});
+		r.on("click", "[data-open]", (e) => openPrescription(e.currentTarget.getAttribute("data-open")));
+		paintTabs();
 	}
 
 	function paintTabs() {
-		dialog.fields_dict.tabs.$wrapper.find("button[data-tab]").each(function () {
-			const active = this.getAttribute("data-tab") === tab;
-			this.style.background = active ? PURPLE : "#f3e5f5";
-			this.style.color = active ? "#fff" : PURPLE;
-			this.style.border = "none";
-			this.style.fontWeight = "600";
+		$root().find("button[data-tab]").each(function () {
+			this.classList.toggle("active", this.getAttribute("data-tab") === tab);
 		});
 	}
 
 	function dateArgs() {
-		const period = dialog.get_value("period") || "Today";
+		const r = $root();
+		const period = r.find(".pp-rx-period").val() || "Today";
 		if (period === "Custom") {
 			const t = frappe.datetime.get_today();
-			return [dialog.get_value("from_date") || t, dialog.get_value("to_date") || t];
+			return [r.find(".pp-rx-from").val() || t, r.find(".pp-rx-to").val() || t];
 		}
 		return periodRange(period);
 	}
 
 	async function refreshList() {
 		if (!dialog) return;
-		const $list = dialog.fields_dict.list.$wrapper;
+		const r = $root();
+		const $list = r.find(".pp-rx-list");
 		const [from_date, to_date] = dateArgs();
 		const args = {
 			pos_profile: settings.pos_profile,
 			from_date,
 			to_date,
-			search: (dialog.get_value("scan") || "").trim(),
-			show_dispensed: dialog.get_value("show_dispensed") ? 1 : 0,
+			search: ($search().val() || "").trim(),
+			show_dispensed: r.find(".pp-rx-disp").is(":checked") ? 1 : 0,
 		};
-		$list.html(`<div class="text-muted" style="padding:12px">${__("Loading...")}</div>`);
+		$list.html(`<div class="pp-rx-empty">${__("Loading...")}</div>`);
 		const rows = (await call(tab === "prescription" ? "get_prescriptions" : "get_inpatient_orders", args)) || [];
 		if (!rows.length) {
 			const msg = tab === "inpatient" ? __("No inpatient orders yet.") : __("No prescriptions found.");
-			$list.html(`<div class="text-muted" style="padding:12px">${msg}</div>`);
+			$list.html(`<div class="pp-rx-empty">${msg}</div>`);
 			return;
 		}
-		const badge = (s) => {
+		const pill = (s) => {
 			const c = s === "Dispensed" ? "green" : s === "Partly Dispensed" ? "orange" : "blue";
 			return `<span class="indicator-pill ${c}">${__(s)}</span>`;
 		};
-		$list.html(`
-			<div style="max-height:55vh;overflow:auto">
-			<table class="table table-hover table-sm" style="margin:0">
-				<thead><tr>
-					<th>${__("Date")}</th><th>${__("Patient")}</th><th>${__("Doctor")}</th>
-					<th>${__("Medicines")}</th><th>${__("Status")}</th><th></th>
-				</tr></thead>
-				<tbody>${rows
-					.map(
-						(r) => `<tr>
-						<td>${frappe.datetime.str_to_user(r.encounter_date)} ${(r.encounter_time || "").slice(0, 5)}</td>
-						<td><b>${frappe.utils.escape_html(r.patient_name || r.patient)}</b><br><small class="text-muted">${r.name}</small></td>
-						<td>${frappe.utils.escape_html(r.practitioner_name || "")}</td>
-						<td>${r.medicines}</td>
-						<td>${badge(r.dispense_status)}${r.branch ? "" : ` <span class="indicator-pill gray">${__("No branch")}</span>`}</td>
-						<td><button class="btn btn-xs" style="background:${PURPLE};color:#fff" data-open="${r.name}">${__("Open")}</button></td>
-					</tr>`,
-					)
-					.join("")}</tbody>
-			</table></div>`);
+		const esc = frappe.utils.escape_html;
+		$list.html(
+			rows
+				.map(
+					(row) => `<div class="pp-rx-card" data-open="${row.name}">
+					<div class="who"><b>${esc(row.patient_name || row.patient)}</b>
+						<small>${row.name} · ${esc(row.practitioner_name || "")}</small></div>
+					<div class="meta">${frappe.datetime.str_to_user(row.encounter_date)} ${(row.encounter_time || "").slice(0, 5)}<br>
+						${row.medicines} ${__("medicines")}</div>
+					<div>${pill(row.dispense_status)}${row.branch ? "" : ` <span class="indicator-pill gray">${__("No branch")}</span>`}</div>
+					<button type="button" class="open" data-open="${row.name}">${__("Open")}</button>
+				</div>`,
+				)
+				.join(""),
+		);
 	}
 
 	async function openPrescription(encounter) {
