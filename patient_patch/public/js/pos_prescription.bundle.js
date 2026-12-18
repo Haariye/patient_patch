@@ -274,13 +274,14 @@
 			fields: [{ fieldtype: "HTML", fieldname: "body" }],
 			primary_action_label: __("Load to cart"),
 			primary_action: () => {
-				// close pop-ups one after the other, then fill the cart
 				confirmDlg.hide();
-				if (dialog) dialog.hide();
-				setTimeout(() => loadIntoCart(rx), 350);
+				setTimeout(() => loadIntoCart(rx), 300);
 			},
 			secondary_action_label: __("Back"),
-			secondary_action: () => confirmDlg.hide(),
+			secondary_action: () => {
+				confirmDlg.hide();
+				setTimeout(() => dialog && dialog.show(), 300);
+			},
 		});
 		confirmDlg.fields_dict.body.$wrapper.html(
 			`<div class="pp-rx"><b>${frappe.utils.escape_html(rx.patient_name)}</b> — ${frappe.utils.escape_html(rx.practitioner_name || "")}
@@ -288,7 +289,9 @@
 			 <table class="table table-sm" style="margin-top:8px"><thead><tr><th>${__("Medicine")}</th><th>${__("Dosage")}</th><th style="text-align:right">${__("Qty")}</th></tr></thead><tbody>${lines}</tbody></table>${missing}</div>`,
 		);
 		confirmDlg.get_primary_btn().css({ background: PURPLE, borderColor: PURPLE });
-		confirmDlg.show();
+		// one pop-up at a time: close the list, then show this box
+		if (dialog) dialog.hide();
+		setTimeout(() => confirmDlg.show(), 300);
 	}
 
 	async function loadIntoCart(rx) {

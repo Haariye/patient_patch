@@ -7,7 +7,7 @@ app_license = "mit"
 
 app_include_js = [
     "/assets/patient_patch/js/patient_quickentry_patch.js",
-    "/assets/patient_patch/js/pos_prescription.js",
+    "pos_prescription.bundle.js",
 ]
 
 jinja = {
