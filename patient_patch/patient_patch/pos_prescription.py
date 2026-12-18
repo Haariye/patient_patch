@@ -334,17 +334,21 @@ def get_current_pos_profile() -> Optional[str]:
     return rows[0].pos_profile if rows else None
 
 
-def pp_rx_qr(value: str, scale: int = 3) -> str:
-    """Jinja helper for print formats: QR code <img> of the prescription (encounter) ID.
-    Usage in a print format: {{ pp_rx_qr(doc.name) | safe }}"""
+def pp_rx_barcode(value: str, height_mm: float = 10) -> str:
+    """Jinja helper for print formats: Code 128 barcode <img> of the prescription (encounter) ID,
+    readable by normal 1D barcode scanners. Usage: {{ pp_rx_barcode(doc.name) | safe }}"""
     import base64
     import io
 
-    import pyqrcode
+    from barcode import Code128
+    from barcode.writer import SVGWriter
 
     if not value:
         return ""
     buf = io.BytesIO()
-    pyqrcode.create(str(value)).svg(buf, scale=scale, quiet_zone=1)
+    Code128(str(value), writer=SVGWriter()).write(
+        buf,
+        options={"module_height": height_mm, "module_width": 0.25, "quiet_zone": 2, "font_size": 8, "text_distance": 3},
+    )
     data = base64.b64encode(buf.getvalue()).decode()
-    return f'<img src="data:image/svg+xml;base64,{data}" alt="{frappe.utils.escape_html(value)}" style="width:{scale * 30}px;height:auto">'
+    return f'<img src="data:image/svg+xml;base64,{data}" alt="{frappe.utils.escape_html(value)}" style="height:{height_mm * 1.6:.0f}mm;width:auto">'

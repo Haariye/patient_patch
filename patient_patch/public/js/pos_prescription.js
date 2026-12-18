@@ -87,7 +87,7 @@
 				{
 					fieldtype: "Data",
 					fieldname: "scan",
-					label: __("Scan QR / Search (patient, ID)"),
+					label: __("Scan Barcode / Search (patient, ID)"),
 					description: __("Scan the prescription paper, or type a name and press Enter"),
 				},
 				{ fieldtype: "Column Break" },

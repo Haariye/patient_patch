@@ -8,7 +8,7 @@ app_license = "mit"
 app_include_js = ["/assets/patient_patch/js/patient_quickentry_patch.js"]
 
 jinja = {
-    "methods": ["patient_patch.patient_patch.pos_prescription.pp_rx_qr"],
+    "methods": ["patient_patch.patient_patch.pos_prescription.pp_rx_barcode"],
 }
 
 page_js = {
