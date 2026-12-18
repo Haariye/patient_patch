@@ -162,7 +162,11 @@
 				refreshList();
 			}
 		});
-		r.on("click", "[data-open]", (e) => openPrescription(e.currentTarget.getAttribute("data-open")));
+		r.on("click", ".pp-rx-card", (e) => {
+			e.preventDefault();
+			e.stopPropagation();
+			openPrescription(e.currentTarget.getAttribute("data-open"));
+		});
 		paintTabs();
 	}
 
@@ -215,14 +219,25 @@
 					<div class="meta">${frappe.datetime.str_to_user(row.encounter_date)} ${(row.encounter_time || "").slice(0, 5)}<br>
 						${row.medicines} ${__("medicines")}</div>
 					<div>${pill(row.dispense_status)}${row.branch ? "" : ` <span class="indicator-pill gray">${__("No branch")}</span>`}</div>
-					<button type="button" class="open" data-open="${row.name}">${__("Open")}</button>
+					<button type="button" class="open">${__("Open")}</button>
 				</div>`,
 				)
 				.join(""),
 		);
 	}
 
+	let opening = false;
 	async function openPrescription(encounter) {
+		if (opening) return;
+		opening = true;
+		try {
+			await _openPrescription(encounter);
+		} finally {
+			setTimeout(() => (opening = false), 400);
+		}
+	}
+
+	async function _openPrescription(encounter) {
 		let rx;
 		try {
 			rx = await call("get_prescription", { pos_profile: settings.pos_profile, encounter });
