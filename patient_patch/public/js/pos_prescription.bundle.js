@@ -13,8 +13,13 @@
 	const call = (method, args) =>
 		frappe.call({ method: API + method, args: args || {} }).then((r) => r && r.message);
 
+	const livePosProfile = () => {
+		const ext = window.posa_external || {};
+		return (ext.getPosProfile && ext.getPosProfile()) || null;
+	};
+
 	async function loadSettings() {
-		const pos_profile = await call("get_current_pos_profile");
+		const pos_profile = livePosProfile() || (await call("get_current_pos_profile"));
 		if (!pos_profile) return { enabled: 0 };
 		const s = (await call("get_pos_prescription_settings", { pos_profile })) || {};
 		return { ...s, pos_profile };
@@ -99,7 +104,21 @@
 	.pp-rx-empty{color:#999;text-align:center;padding:24px 0}
 	`;
 
-	function openDialog() {
+	async function openDialog() {
+		// always follow the profile the POS is using right now
+		const live = livePosProfile();
+		if (live && settings && live !== settings.pos_profile) {
+			settings = await loadSettings();
+			if (dialog) {
+				dialog.$wrapper.remove();
+				dialog = null;
+			}
+			if (!settings.enabled) {
+				document.querySelectorAll(".pp-rx-btn").forEach((b) => b.remove());
+				frappe.msgprint(__("Prescriptions are not enabled for POS Profile {0}.", [live]));
+				return;
+			}
+		}
 		if (!dialog) buildDialog();
 		dialog.show();
 		setTimeout(() => $search().focus(), 200);
@@ -323,6 +342,18 @@
 			frappe.show_alert({ message: __("Prescription {0} loaded", [rx.encounter]), indicator: "green" });
 		}
 	}
+
+	setInterval(async () => {
+		const live = livePosProfile();
+		if (!live || !settings || live === settings.pos_profile) return;
+		settings = await loadSettings();
+		if (dialog) {
+			dialog.$wrapper.remove();
+			dialog = null;
+		}
+		document.querySelectorAll(".pp-rx-btn").forEach((b) => b.remove());
+		injectButton();
+	}, 3000);
 
 	// ---------- boot ----------
 	async function boot() {
