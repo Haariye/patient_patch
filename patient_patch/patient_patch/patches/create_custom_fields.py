@@ -242,6 +242,15 @@ FIELD_CONFIGS = [
         "label": "Stop Auto Draft Prescription Invoices",
         "description": "Turn on when pharmacies use the POS Prescription button instead of draft invoices.",
     },
+    {
+        "dt": "Healthcare Settings",
+        "fieldname": "custom_patient_record_correctors",
+        "fieldtype": "Table MultiSelect",
+        "label": "Patient Record Correctors",
+        "options": "Patient Record Corrector",
+        "insert_after": "custom_disable_prescription_draft_invoice",
+        "description": "Users allowed to correct a patient's name, date of birth and gender on the patient and all their past records.",
+    },
 ]
 
 
