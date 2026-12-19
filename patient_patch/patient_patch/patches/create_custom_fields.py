@@ -275,6 +275,18 @@ def execute():
     for cfg in FIELD_CONFIGS:
         _upsert_custom_field(cfg)
 
+    # Lab / imaging / procedure sync stores the doctor's comment on Service Request.
+    # Some healthcare versions have no such field: add it where missing.
+    if frappe.db.exists("DocType", "Service Request") and not frappe.get_meta("Service Request").has_field("comment"):
+        _upsert_custom_field({
+            "dt": "Service Request",
+            "fieldname": "comment",
+            "fieldtype": "Small Text",
+            "label": "Comment",
+            "allow_on_submit": 1,
+            "read_only": 0,
+        })
+
     # doctor can add / remove procedures on a submitted encounter (like lab tests)
     from frappe.custom.doctype.property_setter.property_setter import make_property_setter
     if frappe.db.exists("DocType", "Patient Encounter") and frappe.get_meta("Patient Encounter").has_field("procedure_prescription"):
