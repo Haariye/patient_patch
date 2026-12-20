@@ -128,8 +128,11 @@ def _rename_customer_id(pdoc, customer, old_names, new_name, add):
         return customer
     if frappe.db.exists("Customer", new_name):
         return customer  # name already taken by another customer: keep ID
-    frappe.rename_doc(
-        "Customer", customer, new_name, ignore_permissions=True, show_alert=False, rebuild_search=False
+    from frappe.model.rename_doc import rename_doc
+
+    rename_doc(
+        doctype="Customer", old=customer, new=new_name,
+        ignore_permissions=True, show_alert=False, rebuild_search=False,
     )
     pdoc.customer = new_name
     add("Customer ID renamed", 1)
