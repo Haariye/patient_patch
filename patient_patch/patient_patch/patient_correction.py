@@ -1,10 +1,14 @@
 """Correct a patient's name / date of birth / gender on the patient and on all
-of their past records (appointments, encounters, lab tests, invoices, ...).
+of their past records (appointments, encounters, lab tests, invoices, ...),
+plus the linked Customer, Contact and Address.
 
 Records stay linked by Patient ID; only the copied display fields change.
+Every run is logged in "Patient Record Correction" and shown on the Patient form.
 Allowed: Administrator and users listed in Healthcare Settings >
 Patient Record Correctors.
 """
+
+import json
 
 import frappe
 from dateutil.relativedelta import relativedelta
@@ -37,6 +41,11 @@ def can_correct():
     return frappe.session.user == "Administrator" or frappe.session.user in _allowed_users()
 
 
+def _check_allowed():
+    if not can_correct():
+        frappe.throw(_("You are not allowed to correct patient records."), frappe.PermissionError)
+
+
 def _age_str(dob, on_date):
     age = relativedelta(getdate(on_date), getdate(dob))
     if age.years < 0:
@@ -45,14 +54,14 @@ def _age_str(dob, on_date):
 
 
 def _patient_links():
-    """(doctype, link fieldname) pairs pointing to Patient, real tables only."""
+    """(meta, link fieldname) pairs pointing to Patient, real tables only."""
     rows = frappe.db.sql(
         """select parent, fieldname from `tabDocField` where fieldtype='Link' and options='Patient'
         union select dt, fieldname from `tabCustom Field` where fieldtype='Link' and options='Patient'"""
     )
     out = []
     for dt, field in rows:
-        if dt == "Patient":
+        if dt in ("Patient", "Patient Record Correction"):
             continue
         try:
             meta = frappe.get_meta(dt)
@@ -81,10 +90,151 @@ def _fields_for(meta, link):
     return name_f, dob_f, sex_f, age_f
 
 
+def _count(dt, field, value, extra=""):
+    return frappe.db.sql(f"select count(*) from `tab{dt}` where `{field}`=%s{extra}", value)[0][0]
+
+
+def _propagate(pdoc, do_name, do_dob, do_sex, old_name=None):
+    """Copy the patient's current name/dob/sex to all linked records. Returns {doctype: count}."""
+    patient = pdoc.name
+    new_name, new_dob, new_sex = pdoc.patient_name, pdoc.dob, pdoc.sex
+    counts = {}
+
+    def add(label, n):
+        if n:
+            counts[label] = counts.get(label, 0) + n
+
+    # 1. every record linked to the patient
+    for meta, link in _patient_links():
+        name_f, dob_f, sex_f, age_f = _fields_for(meta, link)
+        sets, vals = [], []
+        if do_name:
+            for f in name_f:
+                sets.append(f"`{f}`=%s")
+                vals.append(new_name)
+        if do_dob:
+            for f in dob_f:
+                sets.append(f"`{f}`=%s")
+                vals.append(new_dob)
+        if do_sex and new_sex:
+            for f in sex_f:
+                sets.append(f"`{f}`=%s")
+                vals.append(new_sex)
+        touched = False
+        if sets:
+            frappe.db.sql(
+                f"update `tab{meta.name}` set {', '.join(sets)} where `{link}`=%s",
+                tuple(vals) + (patient,),
+            )
+            touched = True
+
+        if do_dob and new_dob and age_f:
+            date_f = next((f for f in DATE_FIELDS if meta.has_field(f)), None)
+            cols = "name, creation" + (f", `{date_f}` as d" if date_f else "")
+            for row in frappe.db.sql(
+                f"select {cols} from `tab{meta.name}` where `{link}`=%s", patient, as_dict=True
+            ):
+                age = _age_str(new_dob, row.get("d") or row.creation)
+                if age:
+                    for f in age_f:
+                        frappe.db.sql(f"update `tab{meta.name}` set `{f}`=%s where name=%s", (age, row.name))
+            touched = True
+
+        if touched:
+            add(meta.name, _count(meta.name, link, patient))
+
+    if not do_name:
+        return counts
+
+    # 2. linked customer (only if it belongs to this patient alone)
+    customer = pdoc.customer
+    own_customer = bool(customer) and not frappe.db.exists(
+        "Patient", {"customer": customer, "name": ["!=", patient]}
+    )
+    if own_customer:
+        frappe.db.set_value("Customer", customer, "customer_name", new_name, update_modified=False)
+        add("Customer", 1)
+        frappe.db.sql("update `tabSales Invoice` set customer_name=%s where customer=%s", (new_name, customer))
+        add("Sales Invoice (customer)", _count("Sales Invoice", "customer", customer))
+        frappe.db.sql(
+            "update `tabPayment Entry` set party_name=%s where party_type='Customer' and party=%s",
+            (new_name, customer),
+        )
+        add("Payment Entry", _count("Payment Entry", "party", customer, " and party_type='Customer'"))
+        for dt in ("Sales Order", "Quotation", "Delivery Note", "POS Invoice"):
+            if frappe.db.table_exists(dt) and frappe.get_meta(dt).has_field("customer_name"):
+                frappe.db.sql(f"update `tab{dt}` set customer_name=%s where customer=%s", (new_name, customer))
+                add(dt, _count(dt, "customer", customer))
+
+    # 3. contacts and addresses linked to the patient (or its own customer)
+    link_names = [("Patient", patient)] + ([("Customer", customer)] if own_customer else [])
+    cond = " or ".join(["(link_doctype=%s and link_name=%s)"] * len(link_names))
+    params = tuple(v for pair in link_names for v in pair)
+
+    contacts = frappe.db.sql_list(
+        f"select distinct parent from `tabDynamic Link` where parenttype='Contact' and ({cond})", params
+    )
+    parts = [pdoc.first_name, pdoc.middle_name, pdoc.last_name]
+    for c in contacts:
+        frappe.db.set_value(
+            "Contact",
+            c,
+            {
+                "first_name": pdoc.first_name,
+                "middle_name": pdoc.middle_name,
+                "last_name": pdoc.last_name,
+                "full_name": " ".join([p for p in parts if p]),
+            },
+            update_modified=False,
+        )
+        add("Contact", 1)
+    if contacts:
+        ph = ", ".join(["%s"] * len(contacts))
+        frappe.db.sql(
+            f"update `tabSales Invoice` set contact_display=%s where contact_person in ({ph})",
+            (new_name, *contacts),
+        )
+
+    addresses = frappe.db.sql_list(
+        f"select distinct parent from `tabDynamic Link` where parenttype='Address' and ({cond})", params
+    )
+    for a in addresses:
+        title = frappe.db.get_value("Address", a, "address_title")
+        if not title or (old_name and title.strip().lower() == old_name.strip().lower()):
+            frappe.db.set_value("Address", a, "address_title", new_name, update_modified=False)
+            add("Address", 1)
+
+    frappe.db.sql(
+        f"update `tabDynamic Link` set link_title=%s where ({cond})", (new_name, *params)
+    )
+    return counts
+
+
+def _log(pdoc, action, old, counts):
+    log = frappe.get_doc(
+        {
+            "doctype": "Patient Record Correction",
+            "patient": pdoc.name,
+            "patient_name": pdoc.patient_name,
+            "action": action,
+            "corrected_by": frappe.session.user,
+            "records_updated": sum(counts.values()),
+            "old_name": old.get("name"),
+            "new_name": pdoc.patient_name,
+            "old_dob": old.get("dob"),
+            "new_dob": pdoc.dob,
+            "old_sex": old.get("sex"),
+            "new_sex": pdoc.sex,
+            "details": json.dumps(counts, ensure_ascii=False),
+        }
+    )
+    log.insert(ignore_permissions=True)
+    return log
+
+
 @frappe.whitelist()
 def correct_patient_records(patient, first_name, middle_name=None, last_name=None, dob=None, sex=None):
-    if not can_correct():
-        frappe.throw(_("You are not allowed to correct patient records."), frappe.PermissionError)
+    _check_allowed()
 
     first_name = (first_name or "").strip()
     if not first_name:
@@ -103,81 +253,77 @@ def correct_patient_records(patient, first_name, middle_name=None, last_name=Non
     pdoc.flags.ignore_mandatory = True
     pdoc.save()
 
-    new_name, new_dob, new_sex = pdoc.patient_name, pdoc.dob, pdoc.sex
-    name_changed = (old["name"] or "") != (new_name or "")
-    dob_changed = getdate(old["dob"]) != getdate(new_dob) if (old["dob"] or new_dob) else False
-    sex_changed = (old["sex"] or "") != (new_sex or "")
-
-    counts = {}
-    for meta, link in _patient_links():
-        name_f, dob_f, sex_f, age_f = _fields_for(meta, link)
-        sets, vals = [], []
-        if name_changed:
-            for f in name_f:
-                sets.append(f"`{f}`=%s")
-                vals.append(new_name)
-        if dob_changed:
-            for f in dob_f:
-                sets.append(f"`{f}`=%s")
-                vals.append(new_dob)
-        if sex_changed:
-            for f in sex_f:
-                sets.append(f"`{f}`=%s")
-                vals.append(new_sex)
-
-        n = 0
-        if sets:
-            frappe.db.sql(
-                f"update `tab{meta.name}` set {', '.join(sets)} where `{link}`=%s",
-                tuple(vals) + (patient,),
-            )
-            n = frappe.db.sql(f"select count(*) from `tab{meta.name}` where `{link}`=%s", patient)[0][0]
-
-        if dob_changed and new_dob and age_f:
-            date_f = next((f for f in DATE_FIELDS if meta.has_field(f)), None)
-            cols = "name, creation" + (f", `{date_f}`" if date_f else "")
-            for row in frappe.db.sql(
-                f"select {cols} from `tab{meta.name}` where `{link}`=%s", patient, as_dict=True
-            ):
-                age = _age_str(new_dob, row.get(date_f) or row.creation)
-                if age:
-                    for f in age_f:
-                        frappe.db.sql(
-                            f"update `tab{meta.name}` set `{f}`=%s where name=%s", (age, row.name)
-                        )
-            n = n or frappe.db.sql(f"select count(*) from `tab{meta.name}` where `{link}`=%s", patient)[0][0]
-
-        if n:
-            counts[meta.name] = counts.get(meta.name, 0) + n
-
-    # linked customer name on invoices / payments (only if this customer belongs to this patient alone)
-    if name_changed and pdoc.customer and not frappe.db.exists(
-        "Patient", {"customer": pdoc.customer, "name": ["!=", patient]}
-    ):
-        frappe.db.set_value("Customer", pdoc.customer, "customer_name", new_name, update_modified=False)
-        for dt, cust_f, name_fld, extra in (
-            ("Sales Invoice", "customer", "customer_name", ""),
-            ("Payment Entry", "party", "party_name", " and party_type='Customer'"),
-        ):
-            frappe.db.sql(
-                f"update `tab{dt}` set `{name_fld}`=%s where `{cust_f}`=%s{extra}",
-                (new_name, pdoc.customer),
-            )
+    name_changed = (old["name"] or "") != (pdoc.patient_name or "")
+    dob_changed = (getdate(old["dob"]) if old["dob"] else None) != (getdate(pdoc.dob) if pdoc.dob else None)
+    sex_changed = (old["sex"] or "") != (pdoc.sex or "")
 
     changes = []
     if name_changed:
-        changes.append(f"Name: {old['name']} → {new_name}")
+        changes.append(f"Name: {old['name']} → {pdoc.patient_name}")
     if dob_changed:
-        changes.append(f"DOB: {old['dob'] or '-'} → {new_dob or '-'}")
+        changes.append(f"DOB: {old['dob'] or '-'} → {pdoc.dob or '-'}")
     if sex_changed:
-        changes.append(f"Gender: {old['sex'] or '-'} → {new_sex or '-'}")
-    total = sum(counts.values())
-    if changes:
-        pdoc.add_comment(
-            "Info",
-            _("Patient records corrected by {0}. {1}. Records updated: {2}").format(
-                frappe.session.user, "; ".join(changes), total
-            ),
-        )
+        changes.append(f"Gender: {old['sex'] or '-'} → {pdoc.sex or '-'}")
+    if not changes:
+        return {"changes": [], "counts": {}, "total": 0}
+
+    counts = _propagate(pdoc, name_changed, dob_changed, sex_changed, old_name=old["name"])
+    _log(pdoc, "Correction", old, counts)
     frappe.db.commit()
-    return {"changes": changes, "counts": counts, "total": total}
+    return {"changes": changes, "counts": counts, "total": sum(counts.values())}
+
+
+@frappe.whitelist()
+def update_again(patient):
+    """Re-apply the patient's current name/DOB/gender to every linked record."""
+    _check_allowed()
+    pdoc = frappe.get_doc("Patient", patient)
+    last = frappe.get_all(
+        "Patient Record Correction",
+        filters={"patient": patient},
+        fields=["old_name"],
+        order_by="creation desc",
+        limit=1,
+    )
+    old_name = last[0].old_name if last else None
+    counts = _propagate(pdoc, True, bool(pdoc.dob), bool(pdoc.sex), old_name=old_name)
+    cur = {"name": pdoc.patient_name, "dob": pdoc.dob, "sex": pdoc.sex}
+    _log(pdoc, "Update Again", cur, counts)
+    frappe.db.commit()
+    return {"counts": counts, "total": sum(counts.values())}
+
+
+@frappe.whitelist()
+def get_corrections(patient):
+    if not frappe.has_permission("Patient", "read", patient):
+        return {"rows": [], "can_correct": False}
+    rows = frappe.get_all(
+        "Patient Record Correction",
+        filters={"patient": patient},
+        fields=[
+            "name", "creation", "action", "corrected_by", "records_updated",
+            "old_name", "new_name", "old_dob", "new_dob", "old_sex", "new_sex",
+        ],
+        order_by="creation desc",
+        limit=50,
+    )
+    # corrections made before the log existed were saved only as comments
+    for c in frappe.get_all(
+        "Comment",
+        filters={
+            "reference_doctype": "Patient",
+            "reference_name": patient,
+            "comment_type": "Info",
+            "content": ["like", "Patient records corrected by%"],
+            "creation": ["<", rows[-1].creation] if rows else ["is", "set"],
+        },
+        fields=["creation", "owner", "content"],
+        order_by="creation desc",
+    ):
+        rows.append(
+            frappe._dict(
+                action="Correction", creation=c.creation, corrected_by=c.owner,
+                records_updated=None, note=c.content,
+            )
+        )
+    return {"rows": rows, "can_correct": can_correct()}

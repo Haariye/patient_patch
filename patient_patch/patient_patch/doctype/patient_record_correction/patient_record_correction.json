@@ -1,0 +1,37 @@
+{
+  "doctype": "DocType",
+  "name": "Patient Record Correction",
+  "module": "Patient Patch",
+  "custom": 0,
+  "istable": 0,
+  "autoname": "hash",
+  "engine": "InnoDB",
+  "in_create": 1,
+  "track_changes": 0,
+  "sort_field": "creation",
+  "sort_order": "DESC",
+  "title_field": "patient_name",
+  "search_fields": "patient,patient_name",
+  "field_order": ["patient", "patient_name", "action", "column_break_1", "corrected_by", "records_updated", "section_changes", "old_name", "new_name", "old_dob", "new_dob", "old_sex", "new_sex", "details"],
+  "fields": [
+    {"fieldname": "patient", "fieldtype": "Link", "label": "Patient", "options": "Patient", "in_list_view": 1, "in_standard_filter": 1, "read_only": 1, "search_index": 1},
+    {"fieldname": "patient_name", "fieldtype": "Data", "label": "Patient Name", "in_list_view": 1, "read_only": 1},
+    {"fieldname": "action", "fieldtype": "Select", "label": "Action", "options": "Correction\nUpdate Again", "in_list_view": 1, "read_only": 1},
+    {"fieldname": "column_break_1", "fieldtype": "Column Break"},
+    {"fieldname": "corrected_by", "fieldtype": "Link", "label": "Corrected By", "options": "User", "in_standard_filter": 1, "read_only": 1},
+    {"fieldname": "records_updated", "fieldtype": "Int", "label": "Records Updated", "in_list_view": 1, "read_only": 1},
+    {"fieldname": "section_changes", "fieldtype": "Section Break", "label": "Changes"},
+    {"fieldname": "old_name", "fieldtype": "Data", "label": "Old Name", "read_only": 1},
+    {"fieldname": "new_name", "fieldtype": "Data", "label": "New Name", "read_only": 1},
+    {"fieldname": "old_dob", "fieldtype": "Date", "label": "Old Date of Birth", "read_only": 1},
+    {"fieldname": "new_dob", "fieldtype": "Date", "label": "New Date of Birth", "read_only": 1},
+    {"fieldname": "old_sex", "fieldtype": "Data", "label": "Old Gender", "read_only": 1},
+    {"fieldname": "new_sex", "fieldtype": "Data", "label": "New Gender", "read_only": 1},
+    {"fieldname": "details", "fieldtype": "Small Text", "label": "Records Updated Per Type", "read_only": 1}
+  ],
+  "permissions": [
+    {"role": "System Manager", "read": 1, "report": 1, "export": 1, "print": 1, "delete": 1},
+    {"role": "Healthcare Administrator", "read": 1, "report": 1, "export": 1, "print": 1}
+  ],
+  "states": []
+}
