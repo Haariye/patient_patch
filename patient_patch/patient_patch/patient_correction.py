@@ -9,6 +9,7 @@ Patient Record Correctors.
 """
 
 import json
+import re
 
 import frappe
 from dateutil.relativedelta import relativedelta
@@ -90,14 +91,46 @@ def _fields_for(meta, link):
     return name_f, dob_f, sex_f, age_f
 
 
+def _previous_names(patient, current):
+    names = set(
+        frappe.get_all("Patient Record Correction", filters={"patient": patient}, pluck="old_name")
+    )
+    for content in frappe.get_all(
+        "Comment",
+        filters={
+            "reference_doctype": "Patient",
+            "reference_name": patient,
+            "content": ["like", "Patient records corrected by%"],
+        },
+        pluck="content",
+    ):
+        m = re.search(r"Name: (.+?) → ", content or "")
+        if m:
+            names.add(m.group(1).strip())
+    return [n for n in names if n and n != current]
+
+
+def _replace_title(dt, where_sql, params, old_names, new_name):
+    """Replace old patient names inside the document title."""
+    if not old_names or not frappe.get_meta(dt).has_field("title"):
+        return
+    for old in old_names:
+        frappe.db.sql(
+            f"update `tab{dt}` set title=replace(title, %s, %s) where {where_sql} and title like %s",
+            (old, new_name, *params, f"%{old}%"),
+        )
+
+
 def _count(dt, field, value, extra=""):
     return frappe.db.sql(f"select count(*) from `tab{dt}` where `{field}`=%s{extra}", value)[0][0]
 
 
-def _propagate(pdoc, do_name, do_dob, do_sex, old_name=None):
+def _propagate(pdoc, do_name, do_dob, do_sex, old_names=None):
     """Copy the patient's current name/dob/sex to all linked records. Returns {doctype: count}."""
     patient = pdoc.name
     new_name, new_dob, new_sex = pdoc.patient_name, pdoc.dob, pdoc.sex
+    old_names = [n for n in (old_names or []) if n and n != new_name]
+    old_name = old_names[0] if old_names else None
     counts = {}
 
     def add(label, n):
@@ -121,6 +154,9 @@ def _propagate(pdoc, do_name, do_dob, do_sex, old_name=None):
                 sets.append(f"`{f}`=%s")
                 vals.append(new_sex)
         touched = False
+        if do_name and old_names and meta.has_field("title"):
+            _replace_title(meta.name, f"`{link}`=%s", (patient,), old_names, new_name)
+            touched = True
         if sets:
             frappe.db.sql(
                 f"update `tab{meta.name}` set {', '.join(sets)} where `{link}`=%s",
@@ -155,11 +191,13 @@ def _propagate(pdoc, do_name, do_dob, do_sex, old_name=None):
         frappe.db.set_value("Customer", customer, "customer_name", new_name, update_modified=False)
         add("Customer", 1)
         frappe.db.sql("update `tabSales Invoice` set customer_name=%s where customer=%s", (new_name, customer))
+        _replace_title("Sales Invoice", "customer=%s", (customer,), old_names, new_name)
         add("Sales Invoice (customer)", _count("Sales Invoice", "customer", customer))
         frappe.db.sql(
             "update `tabPayment Entry` set party_name=%s where party_type='Customer' and party=%s",
             (new_name, customer),
         )
+        _replace_title("Payment Entry", "party_type='Customer' and party=%s", (customer,), old_names, new_name)
         add("Payment Entry", _count("Payment Entry", "party", customer, " and party_type='Customer'"))
         for dt, cust_f in (
             ("Sales Order", "customer"),
@@ -176,6 +214,7 @@ def _propagate(pdoc, do_name, do_dob, do_sex, old_name=None):
             frappe.db.sql(
                 f"update `tab{dt}` set customer_name=%s where `{cust_f}`=%s{extra}", (new_name, customer)
             )
+            _replace_title(dt, f"`{cust_f}`=%s{extra}", (customer,), old_names, new_name)
             add(dt, _count(dt, cust_f, customer, extra))
 
     # 3. contacts and addresses linked to the patient (or its own customer)
@@ -279,7 +318,10 @@ def correct_patient_records(patient, first_name, middle_name=None, last_name=Non
     if not changes:
         return {"changes": [], "counts": {}, "total": 0}
 
-    counts = _propagate(pdoc, name_changed, dob_changed, sex_changed, old_name=old["name"])
+    counts = _propagate(
+        pdoc, name_changed, dob_changed, sex_changed,
+        old_names=[old["name"]] + _previous_names(patient, pdoc.patient_name),
+    )
     _log(pdoc, "Correction", old, counts)
     frappe.db.commit()
     return {"changes": changes, "counts": counts, "total": sum(counts.values())}
@@ -290,15 +332,10 @@ def update_again(patient):
     """Re-apply the patient's current name/DOB/gender to every linked record."""
     _check_allowed()
     pdoc = frappe.get_doc("Patient", patient)
-    last = frappe.get_all(
-        "Patient Record Correction",
-        filters={"patient": patient},
-        fields=["old_name"],
-        order_by="creation desc",
-        limit=1,
+    counts = _propagate(
+        pdoc, True, bool(pdoc.dob), bool(pdoc.sex),
+        old_names=_previous_names(patient, pdoc.patient_name),
     )
-    old_name = last[0].old_name if last else None
-    counts = _propagate(pdoc, True, bool(pdoc.dob), bool(pdoc.sex), old_name=old_name)
     cur = {"name": pdoc.patient_name, "dob": pdoc.dob, "sex": pdoc.sex}
     _log(pdoc, "Update Again", cur, counts)
     frappe.db.commit()
