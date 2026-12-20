@@ -193,6 +193,7 @@ FIELD_CONFIGS = [
         "label": "Branch",
         "options": "POS Profile",
         "insert_after": "company",
+        "ignore_user_permissions": 1,
         "description": "Pharmacy only: the reception POS Profile (branch) whose prescriptions this pharmacy serves. Leave empty for non-pharmacy profiles.",
     },
     {
@@ -213,6 +214,7 @@ FIELD_CONFIGS = [
         "read_only": 1,
         "allow_on_submit": 1,
         "in_standard_filter": 1,
+        "ignore_user_permissions": 1,
         "insert_after": "company",
     },
     {
