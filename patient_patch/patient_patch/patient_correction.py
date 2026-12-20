@@ -121,6 +121,21 @@ def _replace_title(dt, where_sql, params, old_names, new_name):
         )
 
 
+def _rename_customer_id(pdoc, customer, old_names, new_name, add):
+    """Rename the customer ID too when it is just the patient's old name."""
+    lowered = {n.strip().lower() for n in old_names}
+    if customer.strip().lower() not in lowered or not new_name:
+        return customer
+    if frappe.db.exists("Customer", new_name):
+        return customer  # name already taken by another customer: keep ID
+    frappe.rename_doc(
+        "Customer", customer, new_name, ignore_permissions=True, show_alert=False, rebuild_search=False
+    )
+    pdoc.customer = new_name
+    add("Customer ID renamed", 1)
+    return new_name
+
+
 def _count(dt, field, value, extra=""):
     return frappe.db.sql(f"select count(*) from `tab{dt}` where `{field}`=%s{extra}", value)[0][0]
 
@@ -188,6 +203,7 @@ def _propagate(pdoc, do_name, do_dob, do_sex, old_names=None):
         "Patient", {"customer": customer, "name": ["!=", patient]}
     )
     if own_customer:
+        customer = _rename_customer_id(pdoc, customer, old_names, new_name, add)
         frappe.db.set_value("Customer", customer, "customer_name", new_name, update_modified=False)
         add("Customer", 1)
         frappe.db.sql("update `tabSales Invoice` set customer_name=%s where customer=%s", (new_name, customer))
