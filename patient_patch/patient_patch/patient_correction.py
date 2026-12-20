@@ -161,10 +161,22 @@ def _propagate(pdoc, do_name, do_dob, do_sex, old_name=None):
             (new_name, customer),
         )
         add("Payment Entry", _count("Payment Entry", "party", customer, " and party_type='Customer'"))
-        for dt in ("Sales Order", "Quotation", "Delivery Note", "POS Invoice"):
-            if frappe.db.table_exists(dt) and frappe.get_meta(dt).has_field("customer_name"):
-                frappe.db.sql(f"update `tab{dt}` set customer_name=%s where customer=%s", (new_name, customer))
-                add(dt, _count(dt, "customer", customer))
+        for dt, cust_f in (
+            ("Sales Order", "customer"),
+            ("Delivery Note", "customer"),
+            ("POS Invoice", "customer"),
+            ("Quotation", "party_name"),
+        ):
+            if not frappe.db.table_exists(dt):
+                continue
+            meta = frappe.get_meta(dt)
+            if not (meta.has_field("customer_name") and meta.has_field(cust_f)):
+                continue
+            extra = " and quotation_to='Customer'" if dt == "Quotation" else ""
+            frappe.db.sql(
+                f"update `tab{dt}` set customer_name=%s where `{cust_f}`=%s{extra}", (new_name, customer)
+            )
+            add(dt, _count(dt, cust_f, customer, extra))
 
     # 3. contacts and addresses linked to the patient (or its own customer)
     link_names = [("Patient", patient)] + ([("Customer", customer)] if own_customer else [])
