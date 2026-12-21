@@ -253,6 +253,16 @@ FIELD_CONFIGS = [
         "insert_after": "custom_disable_prescription_draft_invoice",
         "description": "Users allowed to correct a patient's name, date of birth and gender on the patient and all their past records.",
     },
+    {
+        "dt": "Healthcare Settings",
+        "fieldname": "custom_lab_test_entry_mode",
+        "fieldtype": "Select",
+        "label": "Lab Test Entry on Encounter",
+        "options": "Child Table\nCheckbox",
+        "default": "Child Table",
+        "insert_after": "custom_patient_record_correctors",
+        "description": "Child Table: standard lab table. Checkbox: doctors tick lab tests grouped by department (same lab rows are created behind).",
+    },
 ]
 
 

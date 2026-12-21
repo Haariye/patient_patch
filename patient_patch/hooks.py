@@ -16,7 +16,7 @@ jinja = {
 
 doctype_js = {
     "Patient Appointment": ["public/js/patient_appointment_ui.js", "public/js/visit_detail.js"],
-    "Patient Encounter": "public/js/patient_encounter_ui.js",
+    "Patient Encounter": ["public/js/patient_encounter_ui.js", "public/js/lab_checkbox_grid.js"],
     "Patient": "public/js/patient_correction.js",
 }
 
