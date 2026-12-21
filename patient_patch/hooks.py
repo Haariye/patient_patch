@@ -23,6 +23,7 @@ doctype_js = {
 doc_events = {
     "Patient Encounter": {
         "validate": "patient_patch.patient_patch.pos_prescription.set_encounter_branch",
+        "before_update_after_submit": "patient_patch.patient_patch.service_request_sync.block_invoiced_lab_removal",
         "on_submit": [
             "patient_patch.patient_patch.prescription_invoice.on_submit_patient_encounter",
             "patient_patch.patient_patch.pos_prescription.refresh_status_on_encounter",

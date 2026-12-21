@@ -168,14 +168,9 @@
 			frm.dirty();
 		};
 		if (hits.some((r) => r.invoiced || r.lab_test_created)) {
-			frappe.confirm(
-				__("This lab test is already invoiced or created. Remove it anyway?"),
-				doRemove,
-				() => {
-					input.checked = true;
-					syncTicks(frm);
-				},
-			);
+			input.checked = true;
+			syncTicks(frm);
+			frappe.msgprint(__("This lab test is already invoiced or in the lab. It cannot be removed."));
 		} else {
 			doRemove();
 		}

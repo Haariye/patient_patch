@@ -180,6 +180,32 @@ def sync_encounter_service_requests(doc, method=None):
             doc.add_comment("Comment", msg)
 
 
+def block_invoiced_lab_removal(doc, method=None):
+    """Patient Encounter before_update_after_submit: a lab test that is already invoiced
+    (or whose Lab Test exists) cannot be removed from a submitted encounter."""
+    before = doc.get_doc_before_save()
+    if not before:
+        return
+    now_rows = {r.name for r in (doc.get("lab_test_prescription") or [])}
+    blocked = []
+    for row in before.get("lab_test_prescription") or []:
+        if row.name in now_rows or not row.get("service_request"):
+            continue
+        sr = frappe.db.get_value(
+            "Service Request", row.service_request, ["billing_status", "docstatus"], as_dict=True
+        )
+        if not sr or sr.docstatus != 1:
+            continue
+        has_result = frappe.db.exists("Lab Test", {"service_request": row.service_request, "docstatus": ["<", 2]})
+        if sr.billing_status != "Pending" or has_result:
+            blocked.append(row.lab_test_name or row.lab_test_code)
+    if blocked:
+        frappe.throw(
+            _("Cannot remove lab tests that are already invoiced or in the lab: {0}").format(", ".join(blocked)),
+            title=_("Lab test already invoiced"),
+        )
+
+
 def is_imaging_template(template):
     group = frappe.db.get_value("Lab Test Template", template, "lab_test_group")
     return (group or "").upper() in ("IMAGING", "MRI")

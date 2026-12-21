@@ -308,6 +308,15 @@ def execute():
             "read_only": 0,
         })
 
+    # doctor can add / remove lab tests on a submitted encounter (not once invoiced:
+    # service_request_sync.block_invoiced_lab_removal)
+    if frappe.db.exists("DocType", "Patient Encounter") and frappe.get_meta("Patient Encounter").has_field("lab_test_prescription"):
+        from frappe.custom.doctype.property_setter.property_setter import make_property_setter as _mps
+        _mps(
+            "Patient Encounter", "lab_test_prescription", "allow_on_submit", 1, "Check",
+            validate_fields_for_doctype=False,
+        )
+
     # doctor can add / remove procedures on a submitted encounter (like lab tests)
     from frappe.custom.doctype.property_setter.property_setter import make_property_setter
     if frappe.db.exists("DocType", "Patient Encounter") and frappe.get_meta("Patient Encounter").has_field("procedure_prescription"):
