@@ -146,6 +146,7 @@
 				<div class="pp-rx-tabs">
 					<button type="button" data-tab="prescription">${__("Prescription")}</button>
 					<button type="button" data-tab="inpatient">${__("Inpatient Order")}</button>
+					<button type="button" data-tab="patient">${__("Find Patient")}</button>
 				</div>
 				<div class="pp-rx-bar">
 					<div class="pp-rx-search"><span>&#9783;</span>
@@ -162,7 +163,20 @@
 		r.on("click", "button[data-tab]", (e) => {
 			tab = e.currentTarget.getAttribute("data-tab");
 			paintTabs();
+			$search().val("").focus();
 			refreshList();
+		});
+		let typing;
+		r.on("input", ".pp-rx-search input", () => {
+			if (tab !== "patient") return;
+			clearTimeout(typing);
+			typing = setTimeout(refreshList, 350);
+		});
+		r.on("click", ".pp-pt-card", (e) => {
+			e.preventDefault();
+			e.stopPropagation();
+			const c = e.currentTarget;
+			pickPatient(c.getAttribute("data-customer"), c.getAttribute("data-name"));
 		});
 		r.on("change", ".pp-rx-period", () => {
 			const custom = r.find(".pp-rx-period").val() === "Custom";
@@ -190,9 +204,60 @@
 	}
 
 	function paintTabs() {
-		$root().find("button[data-tab]").each(function () {
+		const r = $root();
+		r.find("button[data-tab]").each(function () {
 			this.classList.toggle("active", this.getAttribute("data-tab") === tab);
 		});
+		const isPatient = tab === "patient";
+		r.find(".pp-rx-period,.pp-rx-disp").closest("select,label").toggle(!isPatient);
+		if (isPatient) r.find(".pp-rx-from,.pp-rx-to").hide();
+		else r.find(".pp-rx-from,.pp-rx-to").toggle(r.find(".pp-rx-period").val() === "Custom");
+		$search().attr(
+			"placeholder",
+			isPatient ? __("Patient name, mobile or ID") : __("Scan barcode or search patient / ID"),
+		);
+	}
+
+	async function renderPatients($list) {
+		const q = ($search().val() || "").trim();
+		if (q.length < 2) {
+			$list.html(`<div class="pp-rx-empty">${__("Type at least 2 letters of the name, mobile or patient ID.")}</div>`);
+			return;
+		}
+		$list.html(`<div class="pp-rx-empty">${__("Searching...")}</div>`);
+		const rows = (await call("find_patients", { pos_profile: settings.pos_profile, search: q })) || [];
+		if (q !== ($search().val() || "").trim()) return; // user kept typing
+		if (!rows.length) {
+			$list.html(`<div class="pp-rx-empty">${__("No patient found.")}</div>`);
+			return;
+		}
+		const esc = frappe.utils.escape_html;
+		$list.html(
+			rows
+				.map((p) => {
+					const ok = !!p.customer;
+					return `<div class="${ok ? "pp-pt-card " : ""}pp-rx-card" ${ok ? "" : 'style="opacity:.55;cursor:not-allowed"'}
+						data-customer="${esc(p.customer || "")}" data-name="${esc(p.customer_name || p.patient_name || "")}">
+					<div class="who"><b>${esc(p.patient_name || p.name)}</b>
+						<small>${esc(p.name)}${p.uid ? " · " + esc(p.uid) : ""}${p.sex ? " · " + esc(__(p.sex)) : ""}</small></div>
+					<div class="meta">${esc(p.mobile || "")}</div>
+					${ok ? `<button type="button" class="open">${__("Select")}</button>` : `<span class="indicator-pill gray">${__("No customer")}</span>`}
+				</div>`;
+				})
+				.join(""),
+		);
+	}
+
+	async function pickPatient(customer, name) {
+		const ext = window.posa_external || {};
+		if (!customer) return;
+		if (!ext.setCustomer) {
+			frappe.msgprint(__("POS is not ready. Please reload the POS page."));
+			return;
+		}
+		await ext.setCustomer(customer, name);
+		dialog.hide();
+		frappe.show_alert({ message: __("Customer set: {0}", [name || customer]), indicator: "green" });
 	}
 
 	function dateArgs() {
@@ -209,6 +274,7 @@
 		if (!dialog) return;
 		const r = $root();
 		const $list = r.find(".pp-rx-list");
+		if (tab === "patient") return renderPatients($list);
 		const [from_date, to_date] = dateArgs();
 		const args = {
 			pos_profile: settings.pos_profile,

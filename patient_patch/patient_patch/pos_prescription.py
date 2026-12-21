@@ -322,6 +322,36 @@ def get_inpatient_orders(pos_profile: str, **kwargs) -> List[Dict]:
 
 
 @frappe.whitelist()
+def find_patients(pos_profile: str, search: str = "") -> List[Dict]:
+    """Server-side patient search for pharmacy POS (name, mobile, patient ID / UID).
+    Lets the pharmacist pick a patient's customer without loading all patients into POS."""
+    _get_pharmacy_profile(pos_profile)
+    q = (search or "").strip()
+    if len(q) < 2:
+        return []
+    like = f"%{q}%"
+    start = f"{q}%"
+    digits = "".join(ch for ch in q if ch.isdigit())
+    mobile_cond = ""
+    params = {"like": like, "start": start}
+    if len(digits) >= 4:
+        mobile_cond = " or p.mobile like %(mob)s or p.phone like %(mob)s"
+        params["mob"] = f"%{digits}%"
+    return frappe.db.sql(
+        f"""select p.name, p.patient_name, p.mobile, p.uid, p.sex, p.dob, p.customer,
+                c.customer_name
+            from `tabPatient` p
+            left join `tabCustomer` c on c.name = p.customer
+            where p.status != 'Disabled'
+              and (p.name like %(start)s or p.uid like %(start)s or p.patient_name like %(like)s{mobile_cond})
+            order by (p.name = %(start)s or p.uid = %(start)s) desc, p.modified desc
+            limit 20""",
+        params,
+        as_dict=True,
+    )
+
+
+@frappe.whitelist()
 def get_current_pos_profile() -> Optional[str]:
     """POS profile of the user's open POS Awesome shift."""
     rows = frappe.get_all(
