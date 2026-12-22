@@ -21,6 +21,10 @@
 	.pp-lab-cb label.pp-t.on{font-weight:600;color:var(--primary)}
 	.pp-lab-cb.ro label.pp-t{cursor:default}
 	.pp-lab-cb .pp-extra{font-size:12px;margin-top:6px;color:var(--text-muted)}
+	.pp-lab-cb .pp-cmt{display:none;margin-left:4px;cursor:pointer;color:var(--text-muted);vertical-align:middle;line-height:1}
+	.pp-lab-cb label.pp-t.on .pp-cmt{display:inline-block}
+	.pp-lab-cb .pp-cmt.has{color:var(--primary)}
+	.pp-lab-cb .pp-cmt:hover{color:var(--primary)}
 	`;
 
 	function addCss() {
@@ -85,7 +89,7 @@
 								.map(
 									(t) => `<label class="pp-t" data-code="${esc(t.code)}" data-label="${esc(
 										(t.label || "").toLowerCase(),
-									)}"><input type="checkbox" ${ro ? "disabled" : ""}> <span>${esc(t.label)}</span></label>`,
+									)}"><input type="checkbox" ${ro ? "disabled" : ""}> <span>${esc(t.label)}<a class="pp-cmt" title="${__("Comment")}">${frappe.utils.icon("es-line-chat-alt", "xs")}</a></span></label>`,
 								)
 								.join("")}</div>`,
 						)
@@ -111,6 +115,13 @@
 			});
 		});
 
+		$box.on("click", ".pp-cmt", function (e) {
+			// inside a <label>: stop the click from toggling the checkbox
+			e.preventDefault();
+			e.stopPropagation();
+			editComment(frm, this.closest("label.pp-t").getAttribute("data-code"));
+		});
+
 		$box.on("change", "label.pp-t input", function (e) {
 			e.stopPropagation();
 			const code = this.closest("label.pp-t").getAttribute("data-code");
@@ -128,12 +139,21 @@
 		if (!$box.length) return;
 		const chosen = new Set(rows(frm).map((r) => r.lab_test_code).filter(Boolean));
 		const shown = new Set();
+		const comments = {};
+		rows(frm).forEach((r) => {
+			if (r.lab_test_code && r.lab_test_comment) comments[r.lab_test_code] = r.lab_test_comment;
+		});
 		$box.find("label.pp-t").each(function () {
 			const code = this.getAttribute("data-code");
 			const on = chosen.has(code);
 			shown.add(code);
 			this.classList.toggle("on", on);
 			this.querySelector("input").checked = on;
+			const c = this.querySelector(".pp-cmt");
+			if (c) {
+				c.classList.toggle("has", !!comments[code]);
+				c.title = comments[code] || __("Add comment");
+			}
 		});
 		$box.find(".pp-count").text(__("{0} selected", [chosen.size]));
 		// rows the grid cannot show (e.g. disabled / non-billable template, observation rows)
@@ -144,6 +164,44 @@
 		$box.find(".pp-extra").html(
 			extra.length ? `${__("Also ordered")}: ${extra.map(frappe.utils.escape_html).join(", ")}` : "",
 		);
+	}
+
+	function commentEditable(frm) {
+		if (!editable(frm)) return false;
+		if (frm.doc.docstatus === 0) return true;
+		const df = frappe.meta.get_docfield("Lab Prescription", "lab_test_comment", frm.doc.name);
+		return !!(df && df.allow_on_submit);
+	}
+
+	function editComment(frm, code) {
+		const row = rows(frm).find((r) => r.lab_test_code === code);
+		if (!row) return;
+		const can = commentEditable(frm);
+		const d = new frappe.ui.Dialog({
+			title: __("Comment") + ": " + (row.lab_test_name || code),
+			fields: [
+				{
+					fieldname: "comment",
+					fieldtype: "Small Text",
+					label: __("Lab Test Comment"),
+					default: row.lab_test_comment || "",
+					read_only: can ? 0 : 1,
+				},
+			],
+			primary_action_label: can ? __("Save") : __("Close"),
+			primary_action(v) {
+				if (can) {
+					const val = (v.comment || "").trim();
+					if (val !== (row.lab_test_comment || "")) {
+						frappe.model.set_value(row.doctype, row.name, "lab_test_comment", val);
+						frm.dirty();
+						syncTicks(frm);
+					}
+				}
+				d.hide();
+			},
+		});
+		d.show();
 	}
 
 	function addTest(frm, code) {

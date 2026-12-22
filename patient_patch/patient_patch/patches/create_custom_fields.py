@@ -317,6 +317,14 @@ def execute():
             validate_fields_for_doctype=False,
         )
 
+    # doctor can edit a lab test comment on a submitted encounter (synced to SR / Lab Test)
+    if frappe.db.exists("DocType", "Lab Prescription") and frappe.get_meta("Lab Prescription").has_field("lab_test_comment"):
+        from frappe.custom.doctype.property_setter.property_setter import make_property_setter as _mps
+        _mps(
+            "Lab Prescription", "lab_test_comment", "allow_on_submit", 1, "Check",
+            validate_fields_for_doctype=False,
+        )
+
     # doctor can add / remove procedures on a submitted encounter (like lab tests)
     from frappe.custom.doctype.property_setter.property_setter import make_property_setter
     if frappe.db.exists("DocType", "Patient Encounter") and frappe.get_meta("Patient Encounter").has_field("procedure_prescription"):
