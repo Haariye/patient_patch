@@ -13,8 +13,15 @@
 	.pp-lab-cb .pp-top{display:flex;gap:8px;align-items:center;margin-bottom:8px;flex-wrap:wrap}
 	.pp-lab-cb .pp-top input{flex:1 1 220px;height:30px;border:1px solid var(--border-color);border-radius:6px;padding:0 8px;font-size:12px;background:var(--control-bg)}
 	.pp-lab-cb .pp-count{font-size:12px;color:var(--text-muted);white-space:nowrap}
-	.pp-lab-cb .pp-cols{column-width:210px;column-gap:18px;border:1px solid var(--border-color);border-radius:8px;padding:10px 12px}
-	.pp-lab-cb .pp-dept{break-inside:avoid-column;margin-bottom:10px}
+	.pp-lab-cb .pp-sec{border:1px solid var(--border-color);border-radius:8px;padding:10px 12px;margin-bottom:8px}
+	.pp-lab-cb .pp-sec-title{font-weight:700;font-size:12px;text-transform:uppercase;color:var(--heading-color);margin-bottom:6px}
+	.pp-lab-cb .pp-grid{display:grid;gap:0 18px;align-items:start}
+	.pp-lab-cb .pp-col{min-width:0}
+	.pp-lab-cb .pp-more-btn{display:flex;align-items:center;gap:6px;width:100%;justify-content:center;border:1px dashed var(--border-color);background:var(--control-bg);border-radius:8px;padding:6px;font-size:12.5px;font-weight:600;color:var(--text-color);cursor:pointer;margin-bottom:8px}
+	.pp-lab-cb .pp-more-btn:hover{border-color:var(--primary);color:var(--primary)}
+	.pp-lab-cb .pp-more .pp-sec{max-height:60vh;overflow:auto}
+	.pp-lab-cb .pp-dept{margin-bottom:10px}
+	.pp-lab-cb .pp-empty{color:var(--text-muted);font-size:12px;text-align:center;padding:8px}
 	.pp-lab-cb .pp-dept h6{font-weight:700;font-size:12px;text-transform:uppercase;margin:0 0 4px;border-bottom:1px solid var(--border-color);padding-bottom:2px;color:var(--heading-color)}
 	.pp-lab-cb label.pp-t{display:flex;gap:6px;align-items:flex-start;font-size:12.5px;margin:0;padding:1px 0;cursor:pointer;line-height:1.35}
 	.pp-lab-cb label.pp-t input{margin-top:2px;flex:none}
@@ -75,26 +82,17 @@
 
 		const esc = frappe.utils.escape_html;
 		const ro = !editable(frm);
+		const commonCodes = new Set((s.common || []).map((t) => t.code));
+		const total = (s.groups || []).reduce((n, g) => n + g.tests.length, 0);
 		const html = `
 			<div class="pp-lab-cb${ro ? " ro" : ""}">
 				<div class="pp-top">
 					<input type="text" class="pp-find" placeholder="${__("Find lab test")}">
 					<span class="pp-count"></span>
 				</div>
-				<div class="pp-cols">
-					${(s.groups || [])
-						.map(
-							(g) => `<div class="pp-dept"><h6>${esc(g.department)}</h6>
-							${g.tests
-								.map(
-									(t) => `<label class="pp-t" data-code="${esc(t.code)}" data-label="${esc(
-										(t.label || "").toLowerCase(),
-									)}"><input type="checkbox" ${ro ? "disabled" : ""}> <span>${esc(t.label)}<a class="pp-cmt" title="${__("Comment")}">${frappe.utils.icon("es-line-chat-alt", "xs")}</a></span></label>`,
-								)
-								.join("")}</div>`,
-						)
-						.join("")}
-				</div>
+				<div class="pp-common"></div>
+				<button type="button" class="pp-more-btn"></button>
+				<div class="pp-more" style="display:none"></div>
 				<div class="pp-extra"></div>
 			</div>`;
 
@@ -104,16 +102,119 @@
 		// keep the table's own paste / key handlers away from this box
 		$box.on("paste keydown keyup", (e) => e.stopPropagation());
 
-		$box.on("input", ".pp-find", function () {
-			const q = (this.value || "").trim().toLowerCase();
-			$box.find("label.pp-t").each(function () {
-				this.style.display = !q || this.getAttribute("data-label").includes(q) ? "" : "none";
+		const testHtml = (t) =>
+			`<label class="pp-t" data-code="${esc(t.code)}"><input type="checkbox" ${ro ? "disabled" : ""}> <span>${esc(
+				t.label,
+			)}<a class="pp-cmt" title="${__("Comment")}">${frappe.utils.icon("es-line-chat-alt", "xs")}</a></span></label>`;
+
+		const nCols = () => {
+			const w = $box.width() || 900;
+			return w >= 900 ? 4 : w >= 600 ? 3 : 2;
+		};
+
+		// split items into n columns of (almost) equal height, filling top-to-bottom
+		const gridHtml = (cols) =>
+			`<div class="pp-grid" style="grid-template-columns:repeat(${cols.length},minmax(0,1fr))">${cols
+				.map((c) => `<div class="pp-col">${c}</div>`)
+				.join("")}</div>`;
+
+		function balanceTests(tests, n) {
+			const per = Math.ceil(tests.length / n) || 1;
+			const cols = [];
+			for (let i = 0; i < n; i++) cols.push(tests.slice(i * per, (i + 1) * per).map(testHtml).join(""));
+			return cols;
+		}
+
+		function balanceDepts(groups, n) {
+			// header counts as 2 lines; a department may continue in the next column ("cont.")
+			const lines = groups.reduce((x, g) => x + 2 + g.tests.length, 0);
+			const target = Math.ceil(lines / n);
+			const cols = Array.from({ length: n }, () => []);
+			let c = 0;
+			let used = 0;
+			groups.forEach((g) => {
+				let i = 0;
+				let first = true;
+				while (i < g.tests.length) {
+					if (c < n - 1 && used >= target) {
+						c++;
+						used = 0;
+					}
+					let room = c === n - 1 ? Infinity : target - used - 2;
+					if (room < 2 && c < n - 1) {
+						// not enough room for a header + 2 tests: start in the next column
+						c++;
+						used = 0;
+						room = c === n - 1 ? Infinity : target - 2;
+					}
+					const chunk = g.tests.slice(i, i + Math.max(room, 1));
+					cols[c].push(
+						`<div class="pp-dept"><h6>${esc(g.department)}${first ? "" : ` <small>(${__("cont.")})</small>`}</h6>${chunk
+							.map(testHtml)
+							.join("")}</div>`,
+					);
+					used += 2 + chunk.length;
+					i += chunk.length;
+					first = false;
+				}
 			});
-			$box.find(".pp-dept").each(function () {
-				const any = $(this).find("label.pp-t").filter((_, el) => el.style.display !== "none").length;
-				this.style.display = any ? "" : "none";
-			});
+			return cols.map((x) => x.join(""));
+		}
+
+		let moreOpen = false;
+		function paint() {
+			const q = ($box.find(".pp-find").val() || "").trim().toLowerCase();
+			const match = (t) => !q || (t.label || "").toLowerCase().includes(q) || t.code.toLowerCase().includes(q);
+			const n = nCols();
+
+			const common = (s.common || []).filter(match);
+			$box.find(".pp-common").html(
+				common.length
+					? `<div class="pp-sec"><div class="pp-sec-title">${__("Common Tests")}</div>${gridHtml(balanceTests(common, n))}</div>`
+					: "",
+			);
+
+			const groups = (s.groups || [])
+				.map((g) => ({ department: g.department, tests: g.tests.filter(match) }))
+				.filter((g) => g.tests.length);
+			const shown = groups.reduce((x, g) => x + g.tests.length, 0);
+			const open = moreOpen || !!q;
+			$box.find(".pp-more-btn")
+				.toggle(!q)
+				.html(`${open ? "▴" : "▾"} ${open ? __("Hide tests") : __("More tests")} (${total})`);
+			$box.find(".pp-more")
+				.toggle(open)
+				.html(
+					open
+						? shown
+							? `<div class="pp-sec">${gridHtml(balanceDepts(groups, n))}</div>`
+							: `<div class="pp-empty">${__("No lab test found")}</div>`
+						: "",
+				);
+			syncTicks(frm);
+		}
+
+		// open "More tests" if a ticked test is not in Common Tests
+		moreOpen = rows(frm).some((r) => r.lab_test_code && !commonCodes.has(r.lab_test_code));
+		$box.on("click", ".pp-more-btn", (e) => {
+			e.preventDefault();
+			moreOpen = !moreOpen;
+			paint();
 		});
+		let typing;
+		$box.on("input", ".pp-find", () => {
+			clearTimeout(typing);
+			typing = setTimeout(paint, 150);
+		});
+		let lastCols = 0;
+		const onResize = frappe.utils.debounce(() => {
+			if (!document.body.contains($box[0])) return $(window).off("resize", onResize);
+			if (nCols() !== lastCols) {
+				lastCols = nCols();
+				paint();
+			}
+		}, 200);
+		$(window).on("resize", onResize);
 
 		$box.on("click", ".pp-cmt", function (e) {
 			// inside a <label>: stop the click from toggling the checkbox
@@ -129,7 +230,8 @@
 			else removeTest(frm, code, this);
 		});
 
-		syncTicks(frm);
+		lastCols = nCols();
+		paint();
 	}
 
 	function syncTicks(frm) {
@@ -143,10 +245,10 @@
 		rows(frm).forEach((r) => {
 			if (r.lab_test_code && r.lab_test_comment) comments[r.lab_test_code] = r.lab_test_comment;
 		});
+		((setup && setup.groups) || []).forEach((g) => g.tests.forEach((t) => shown.add(t.code)));
 		$box.find("label.pp-t").each(function () {
 			const code = this.getAttribute("data-code");
 			const on = chosen.has(code);
-			shown.add(code);
 			this.classList.toggle("on", on);
 			this.querySelector("input").checked = on;
 			const c = this.querySelector(".pp-cmt");
